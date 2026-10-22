@@ -9,6 +9,7 @@ import sqlalchemy
 
 from bot.config import settings
 from bot.handlers import setup_routers
+from bot.middlewares import log_unhandled_updates
 from bot.models.base import engine, Base
 
 import bot.models  # noqa: F401 — register all models
@@ -41,11 +42,17 @@ async def on_startup() -> None:
 
 
 async def main() -> None:
-    storage = RedisStorage.from_url(settings.redis_dsn)
+    # Ping idle connections before use: a connection silently dropped by
+    # the server otherwise fails the next FSM read and the update is lost.
+    storage = RedisStorage.from_url(
+        settings.redis_dsn,
+        connection_kwargs={"health_check_interval": 30, "socket_keepalive": True},
+    )
     bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=None))
     dp = Dispatcher(storage=storage)
 
     dp.startup.register(on_startup)
+    dp.update.outer_middleware(log_unhandled_updates)
 
     root_router = setup_routers()
     dp.include_router(root_router)
