@@ -21,6 +21,10 @@ code { font-size: .95em; }
 .top nav { display: flex; gap: 20px; }
 .top nav a { color: var(--dim); text-decoration: none; padding: 8px 0; border-bottom: 2px solid transparent; }
 .top nav a[aria-current] { color: var(--text); border-color: var(--accent); }
+.account { display: flex; align-items: center; gap: 4px 12px; }
+.account a { color: var(--dim); text-decoration: none; padding: 4px 10px; border-radius: 7px; white-space: nowrap; }
+.account a[aria-current] { color: var(--text); }
+.account a.alarm { background: var(--bad); color: var(--panel); font-weight: 600; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .desk header, .line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
 .line + .line { border-top: 1px solid var(--line); padding-top: 14px; }

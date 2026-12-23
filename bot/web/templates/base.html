@@ -15,7 +15,10 @@
     <a href="/" {% if path == "/" or path.startswith("/desks") %}aria-current="page"{% endif %}>Кассы</a>
     <a href="/people" {% if path == "/people" %}aria-current="page"{% endif %}>Люди</a>
   </nav>
-  <form method="post" action="/logout"><button class="quiet">Выйти</button></form>
+  <div class="account">
+    <a href="/sessions" id="sessions" class="{{ "alarm" if session_count > 1 }}" {% if path == "/sessions" %}aria-current="page"{% endif %}>Сессий: <span data-session-count>{{ session_count }}</span></a>
+    <form method="post" action="/logout"><button class="quiet">Выйти</button></form>
+  </div>
 </header>
 <main>
   {% if notice %}<p class="notice {{ notice[0] }}" role="status">{{ notice[1] }}</p>{% endif %}

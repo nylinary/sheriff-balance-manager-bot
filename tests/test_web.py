@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest_asyncio
 from aiohttp import CookieJar
 from aiohttp.test_utils import TestClient, TestServer
@@ -9,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from bot.config import settings
 from bot.models import DeskRole, async_session
 from bot.repositories import DeskRepo
-from bot.web import auth, create_app
+from bot.web import create_app, sessions
 from tests.conftest import ANNA, BORIS, WORK_1, WORK_2
 
 
@@ -45,12 +47,15 @@ async def test_everything_requires_login(anonymous, desks):
         ("POST", f"/desks/{one.id}/settings"),
         ("POST", f"/desks/{one.id}/delete"),
         ("POST", f"/desks/{one.id}/enlist"),
+        ("GET", "/sessions"),
+        ("GET", "/sessions/count"),
+        ("POST", "/sessions/end"),
+        ("POST", "/logout"),
     ):
         r = await anonymous.request(method, path, allow_redirects=False)
         assert (r.status, r.headers["Location"]) == (303, "/login"), path
-    for cookie in ("", "9999999999.bad", "x.y", "9999999999.ы", auth._sign("1")):
-        assert not auth.valid_session(cookie)
-    assert not auth.valid_session(f"1.{auth._sign('1')}")  # expired
+    for cookie in (None, "", "x", "ы", "9999999999.bad"):
+        assert await sessions.resume(cookie, "ip") is None
 
 
 async def test_password_guessing_is_throttled(anonymous):
@@ -134,3 +139,116 @@ async def test_desk_lifecycle(panel, client, desks):
     assert "удалить её нельзя" in await r.text()
     await panel.post(f"/desks/{one.id}/settings", data={"detach": "work"})
     assert (await client.say(ANNA, WORK_1, "/руб 5")).calls == []
+
+
+# ── Sessions ──────────────────────────────────────────────────────
+
+IPHONE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1"
+)
+
+
+@pytest_asyncio.fixture
+async def intruder(panel):
+    """A second browser signed in to the same panel."""
+    http = TestClient(panel.server, cookie_jar=CookieJar(unsafe=True))
+    r = await http.post(
+        "/login",
+        data={"password": settings.web_password},
+        headers={"User-Agent": IPHONE, "X-Real-IP": "203.0.113.9"},
+    )
+    assert r.status == 200
+    yield http
+    await http.session.close()
+
+
+async def count(http) -> int:
+    return (await (await http.get("/sessions/count")).json())["count"]
+
+
+async def alerts(client) -> list[str]:
+    await asyncio.gather(*sessions._tasks)
+    return [m.text for m in client.tg.sent if getattr(m, "chat_id", 0) == 1]
+
+
+async def test_every_login_is_reported(panel, client):
+    assert await count(panel) == 1
+    (first,) = await alerts(client)
+    assert "Вход в веб-панель" in first and "🚨" not in first
+
+
+async def test_second_session_raises_the_alarm(panel, intruder, client):
+    assert await count(panel) == 2
+    alarm = (await alerts(client))[-1]
+    assert "сессий: 2" in alarm and "Safari, iPhone" in alarm
+    assert "203.0.113.9" in alarm
+
+    page = await (await panel.get("/sessions")).text()
+    assert "Safari, iPhone" in page and "203.0.113.9" in page
+    assert 'class="alarm"' in page and "сейчас в панели" in page
+
+
+async def test_ended_session_is_out_immediately(panel, intruder):
+    await panel.post("/sessions/end", data={"session": "others"})
+    r = await intruder.get("/", allow_redirects=False)
+    assert (r.status, r.headers["Location"]) == (303, "/login")
+    assert await count(panel) == 1
+    assert 'class="alarm"' not in await (await panel.get("/")).text()
+
+
+async def test_ending_one_session_by_id(panel, intruder):
+    phone = next(s.id for s in await sessions.active() if "iPhone" in s.device)
+    for bad in ("", "x", "9" * 30):
+        await panel.post("/sessions/end", data={"session": bad})
+    assert await count(panel) == 2
+    await panel.post("/sessions/end", data={"session": str(phone)})
+    assert await count(panel) == 1
+
+
+async def test_same_browser_is_counted_once_and_logout_ends_it(panel, intruder):
+    await panel.post("/login", data={"password": settings.web_password})
+    assert await count(panel) == 2
+    await intruder.post("/logout")
+    assert await count(panel) == 1
+
+
+async def test_password_change_and_expiry_end_sessions(panel, monkeypatch):
+    monkeypatch.setattr(settings, "web_password", "another long password")
+    assert (await panel.get("/", allow_redirects=False)).status == 303
+    await sessions.drop_stale()
+    monkeypatch.undo()
+    assert (await panel.get("/", allow_redirects=False)).status == 303
+
+    await panel.post("/login", data={"password": settings.web_password})
+    assert await count(panel) == 1
+    monkeypatch.setattr(sessions, "LIFETIME", sessions.LIFETIME * 0)
+    assert (await panel.get("/", allow_redirects=False)).status == 303
+
+
+async def test_failed_alert_is_retried_and_does_not_block_login(
+    panel, client, monkeypatch
+):
+    monkeypatch.setattr(sessions, "_ALERT_RETRY_SECONDS", (0, 0))
+    calls = []
+
+    async def flaky(chat_id, text, **_):
+        calls.append(chat_id)
+        if len(calls) < 3:
+            raise ConnectionError
+
+    monkeypatch.setattr(client.bot, "send_message", flaky)
+    r = await panel.post("/login", data={"password": settings.web_password})
+    assert r.status == 200
+    await asyncio.gather(*sessions._tasks)
+    assert len(calls) == 3
+
+
+def test_device_names():
+    chrome = (
+        "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/143.0 Safari/537.36"
+    )
+    assert sessions.describe_device(chrome) == "Chrome, Windows"
+    assert sessions.describe_device(IPHONE) == "Safari, iPhone"
+    assert sessions.describe_device("curl/8.7.1") == "curl/8.7.1"
+    assert sessions.describe_device("") == "неизвестное устройство"

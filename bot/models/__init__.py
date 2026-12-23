@@ -5,6 +5,7 @@ from bot.models.bot_settings import BotSetting
 from bot.models.desk import Desk, DeskMember, DeskRole
 from bot.models.operation import Operation, OperationType
 from bot.models.user import User, UserRole
+from bot.models.web_session import WebSession
 
 __all__ = [
     "AccessWindow",
@@ -18,6 +19,7 @@ __all__ = [
     "OperationType",
     "User",
     "UserRole",
+    "WebSession",
     "async_session",
     "engine",
 ]

@@ -24,7 +24,7 @@ from bot.models.operation import Operation
 from bot.repositories import BalanceRepo, DeskRepo, OperationRepo
 from bot.utils import format_amount, format_unsigned
 from bot.utils.time import now
-from bot.web import auth
+from bot.web import auth, sessions
 from bot.web.people import load_people
 from bot.web.telegram import TelegramInfo
 
@@ -34,6 +34,7 @@ _HERE = Path(__file__).parent
 _PAGE_SIZE = 30
 _USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,31}")
 
+BOT_KEY = web.AppKey("bot", Bot)
 TG_KEY = web.AppKey("tg", TelegramInfo)
 THROTTLE_KEY = web.AppKey("throttle", auth.LoginThrottle)
 
@@ -83,7 +84,11 @@ def _render(
 ) -> web.Response:
     notice = NOTICES.get(request.query.get("n", ""))
     html = _env.get_template(template).render(
-        notice=notice, currencies=CURRENCIES, path=request.path, **ctx
+        notice=notice,
+        currencies=CURRENCIES,
+        path=request.path,
+        session_count=len(request.get(auth.SESSIONS, [])),
+        **ctx,
     )
     return web.Response(text=html, content_type="text/html", status=status)
 
@@ -132,11 +137,19 @@ async def login(request: web.Request) -> web.Response:
         logger.warning("Failed web panel login from %s", ip)
         return _render(request, "login.html", status=403, error="Неверный пароль.")
 
+    token, session_id = await sessions.start(
+        ip,
+        request.headers.get("User-Agent", ""),
+        request.cookies.get(auth.COOKIE),
+    )
+    logger.info("Web panel login from %s, session %s", ip, session_id)
+    await sessions.alert_login(request.app[BOT_KEY], session_id)
+
     response = web.HTTPSeeOther("/")
     response.set_cookie(
         auth.COOKIE,
-        auth.make_session(),
-        max_age=auth.SESSION_SECONDS,
+        token,
+        max_age=int(sessions.LIFETIME.total_seconds()),
         httponly=True,
         secure=auth.is_https(request),
         samesite="Lax",
@@ -145,10 +158,42 @@ async def login(request: web.Request) -> web.Response:
 
 
 @routes.post("/logout")
-async def logout(_: web.Request) -> web.Response:
+async def logout(request: web.Request) -> web.Response:
+    await sessions.end(request[auth.MY_SESSION].id)
     response = web.HTTPSeeOther("/login")
     response.del_cookie(auth.COOKIE)
     raise response
+
+
+# ── Sessions ──────────────────────────────────────────────────────
+
+
+@routes.get("/sessions")
+async def sessions_page(request: web.Request) -> web.Response:
+    return _render(
+        request,
+        "sessions.html",
+        mine=request[auth.MY_SESSION],
+        sessions=[(s, sessions.is_online(s)) for s in request[auth.SESSIONS]],
+    )
+
+
+@routes.get("/sessions/count")
+async def sessions_count(request: web.Request) -> web.Response:
+    """Polled by open pages; the request itself marks the session as online."""
+    return web.json_response({"count": len(request[auth.SESSIONS])})
+
+
+@routes.post("/sessions/end")
+async def end_session(request: web.Request) -> web.Response:
+    target = str((await request.post()).get("session", ""))
+    mine = request[auth.MY_SESSION].id
+    if target == "others":
+        await sessions.end_others(mine)
+    elif target.isascii() and target.isdigit() and len(target) < 10:
+        await sessions.end(int(target))
+    logger.info("Web panel session(s) ended by session %s: %s", mine, target[:20])
+    raise _redirect("/sessions")
 
 
 # ── Pages ─────────────────────────────────────────────────────────
@@ -365,6 +410,7 @@ async def enlist_active(request: web.Request) -> web.Response:
 
 def create_app(bot: Bot) -> web.Application:
     app = web.Application(middlewares=[auth.auth_middleware], client_max_size=64 * 1024)
+    app[BOT_KEY] = bot
     app[TG_KEY] = TelegramInfo(bot)
     app[THROTTLE_KEY] = auth.LoginThrottle()
     app.add_routes(routes)
@@ -383,8 +429,11 @@ async def start_web(bot: Bot) -> web.AppRunner | None:
             auth.MIN_PASSWORD_LEN,
         )
         return None
+    if not settings.web_alert_ids:
+        logger.warning("Nobody is told about web panel logins: set WEB_ALERT_IDS_RAW.")
     runner = web.AppRunner(create_app(bot), access_log=None)
     try:
+        await sessions.drop_stale()
         await runner.setup()
         await web.TCPSite(runner, port=settings.port).start()
     except Exception:

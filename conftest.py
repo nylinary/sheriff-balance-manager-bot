@@ -13,4 +13,5 @@ os.environ["POSTGRES_DSN"] = os.environ.get(
 os.environ["ADMIN_IDS_RAW"] = "1"
 os.environ["ADMIN_USERNAMES_RAW"] = "boss"
 os.environ["WEB_PASSWORD"] = "correct horse battery"
+os.environ["WEB_ALERT_IDS_RAW"] = "1"
 os.environ["TIMEZONE"] = "Europe/Moscow"

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Сессии{% endblock %}
+{% block content %}
+<h1>Сессии</h1>
+<section class="panel">
+  <p class="dim">Все, кто сейчас может открыть панель. Одна сессия — один браузер, поэтому телефон и компьютер считаются отдельно. Вход действует 7 дней.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Устройство</th><th>IP</th><th>Вход</th><th>Активность</th><th></th></tr></thead>
+    <tbody>
+    {% for s, online in sessions %}
+    <tr>
+      <td><b>{{ s.device }}</b>{% if s.id == mine.id %} <span class="dim">это вы</span>{% endif %}</td>
+      <td class="nowrap">{{ s.ip }}</td>
+      <td class="nowrap">{{ s.created_at | local }}</td>
+      <td class="nowrap">{{ "сейчас в панели" if online else s.last_seen_at | local }}</td>
+      <td class="num">{% if s.id != mine.id %}<form method="post" action="/sessions/end"><button name="session" value="{{ s.id }}">Завершить</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if sessions | length > 1 %}
+  <form method="post" action="/sessions/end"><button name="session" value="others">Завершить все, кроме моей</button></form>
+  {% endif %}
+  <p class="dim">Завершённая сессия сможет войти снова, если человек знает пароль. Чтобы закрыть доступ, смените <code>WEB_PASSWORD</code> на Railway: это завершит все сессии.</p>
+</section>
+{% endblock %}

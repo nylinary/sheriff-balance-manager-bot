@@ -1,8 +1,7 @@
-"""Password login for the web panel: signed cookie, throttling, CSRF protection."""
+"""Access to the web panel: sessions, login throttling, CSRF protection."""
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import time
 from collections import defaultdict, deque
@@ -11,34 +10,18 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from bot.config import settings
+from bot.web import sessions
 
 COOKIE = "desk_session"
-SESSION_SECONDS = 7 * 24 * 3600
 MIN_PASSWORD_LEN = 12
+
+# Set on every request of a signed-in person
+MY_SESSION = "my_session"
+SESSIONS = "sessions"
 
 _WINDOW_SECONDS = 300
 _MAX_FAILURES_PER_IP = 5
 _MAX_FAILURES_TOTAL = 50
-
-
-def _sign(payload: str) -> str:
-    # Changing the password (or the bot token) logs everybody out
-    key = hashlib.sha256(
-        f"{settings.bot_token}\0{settings.web_password}".encode()
-    ).digest()
-    return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
-
-
-def make_session() -> str:
-    expires = str(int(time.time()) + SESSION_SECONDS)
-    return f"{expires}.{_sign(expires)}"
-
-
-def valid_session(cookie: str | None) -> bool:
-    expires, _, signature = (cookie or "").partition(".")
-    if not (expires.isascii() and expires.isdigit() and signature.isascii()):
-        return False
-    return hmac.compare_digest(signature, _sign(expires)) and int(expires) > time.time()
 
 
 def password_matches(password: str) -> bool:
@@ -88,8 +71,11 @@ async def auth_middleware(request: web.Request, handler):
     public = request.path in ("/login", "/healthz") or request.path.startswith(
         "/static/"
     )
-    if not public and not valid_session(request.cookies.get(COOKIE)):
-        raise web.HTTPSeeOther("/login")
+    if not public:
+        found = await sessions.resume(request.cookies.get(COOKIE), client_ip(request))
+        if found is None:
+            raise web.HTTPSeeOther("/login")
+        request[MY_SESSION], request[SESSIONS] = found
 
     response = await handler(request)
     response.headers["X-Frame-Options"] = "DENY"

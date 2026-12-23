@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # Web panel: enabled only when the password is set. PORT is provided by Railway.
     web_password: str = ""
     port: int = 8080
+    # Who gets a Telegram message about every login to the panel
+    web_alert_ids_raw: str = ""
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def web_alert_ids(self) -> list[int]:
+        return [int(x) for x in self.web_alert_ids_raw.split(",") if x.strip()]
 
     # History pagination
     history_page_size: int = 5
