@@ -18,6 +18,7 @@ def history_keyboard(
     operations: list[Operation],
     page: int,
     total_pages: int,
+    desk_id: int,
     username_filter: str | None = None,
 ) -> InlineKeyboardMarkup:
     suffix = _filter_suffix(username_filter)
@@ -40,20 +41,24 @@ def history_keyboard(
     nav: list[InlineKeyboardButton] = []
     if page > 1:
         nav.append(
-            InlineKeyboardButton(text="⬅️", callback_data=f"h:p:{page - 1}{suffix}")
+            InlineKeyboardButton(
+                text="⬅️", callback_data=f"h:p:d{desk_id}:{page - 1}{suffix}"
+            )
         )
     else:
         nav.append(InlineKeyboardButton(text="⬅️", callback_data="h:noop"))
 
     nav.append(
         InlineKeyboardButton(
-            text=f"{page}/{total_pages}", callback_data=f"h:goto{suffix}"
+            text=f"{page}/{total_pages}", callback_data=f"h:goto:d{desk_id}{suffix}"
         )
     )
 
     if page < total_pages:
         nav.append(
-            InlineKeyboardButton(text="➡️", callback_data=f"h:p:{page + 1}{suffix}")
+            InlineKeyboardButton(
+                text="➡️", callback_data=f"h:p:d{desk_id}:{page + 1}{suffix}"
+            )
         )
     else:
         nav.append(InlineKeyboardButton(text="➡️", callback_data="h:noop"))

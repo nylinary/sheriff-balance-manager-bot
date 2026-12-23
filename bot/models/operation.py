@@ -3,7 +3,18 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Enum, Integer, JSON, String, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from bot.models.base import Base
@@ -17,9 +28,12 @@ class OperationType(str, enum.Enum):
 
 class Operation(Base):
     __tablename__ = "operations"
+    __table_args__ = (Index("ix_operations_desk_operation", "desk_id", "operation_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     operation_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+
+    desk_id: Mapped[int] = mapped_column(ForeignKey("desks.id"))
 
     telegram_user_id: Mapped[int] = mapped_column(BigInteger)
     username: Mapped[str | None] = mapped_column(String(255), nullable=True)

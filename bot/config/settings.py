@@ -28,12 +28,18 @@ class Settings(BaseSettings):
 
     timezone: str = "Europe/Moscow"
 
+    # Web panel: enabled only when the password is set. PORT is provided by Railway.
+    web_password: str = ""
+    port: int = 8080
+
     # History pagination
     history_page_size: int = 5
 
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",
+        # .env may also hold values for other tools
+        "extra": "ignore",
     }
 
 

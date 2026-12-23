@@ -7,15 +7,16 @@ def operation_card_keyboard(
     operation_id: int,
     is_reverted: bool,
     *,
-    is_admin_user: bool = False,
+    desk_id: int,
 ) -> InlineKeyboardMarkup:
     buttons: list[InlineKeyboardButton] = []
-    if not is_reverted and is_admin_user:
+    if not is_reverted:
         buttons.append(
             InlineKeyboardButton(
                 text="🔄 Откатить", callback_data=f"op:rev:{operation_id}"
             )
         )
-    if is_admin_user:
-        buttons.append(InlineKeyboardButton(text="💰 Кошелек", callback_data="w:show"))
+    buttons.append(
+        InlineKeyboardButton(text="💰 Кошелек", callback_data=f"d:bal:{desk_id}")
+    )
     return InlineKeyboardMarkup(inline_keyboard=[buttons])

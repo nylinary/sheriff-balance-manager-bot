@@ -10,8 +10,8 @@ from bot.repositories import OperationRepo
 
 
 class HistoryService:
-    def __init__(self, session: AsyncSession) -> None:
-        self.op_repo = OperationRepo(session)
+    def __init__(self, session: AsyncSession, desk_id: int) -> None:
+        self.op_repo = OperationRepo(session, desk_id)
         self.page_size = settings.history_page_size
 
     async def get_page(

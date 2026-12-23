@@ -1,0 +1,32 @@
+{% macro chat(info, missing) %}
+{% if info %}<b>{{ info.title }}</b>{% if info.members is not none %} <span class="dim">{{ info.members }} чел.</span>{% else %} <span class="dim">Telegram не отвечает</span>{% endif %}
+{% else %}<span class="dim">{{ missing }}</span>{% endif %}
+{% endmacro %}
+
+{% macro role_form(desk, person, back="") %}
+<form method="post" action="/desks/{{ desk.id }}/role" class="role">
+  <input type="hidden" name="person" value="{{ person.key }}">
+  {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
+  {% set role = person.roles.get(desk.id, "") %}
+  <select name="role" data-autosubmit aria-label="Роль: {{ person.title }}, {{ desk.name }}">
+    <option value="" {% if not role %}selected{% endif %}>{{ "Не в списке" if desk.id in person.activity else "—" }}</option>
+    <option value="employee" {% if role == "employee" %}selected{% endif %}>Сотрудник</option>
+    <option value="admin" {% if role == "admin" %}selected{% endif %}>Админ</option>
+  </select>
+  <noscript><button>OK</button></noscript>
+</form>
+{% endmacro %}
+
+{% macro person_cell(p) %}
+<b>{{ p.title }}</b>
+{% if p.username and p.full_name %}<span class="dim">@{{ p.username }}</span>{% endif %}
+{% if not p.telegram_id %}<span class="dim">ещё не писал боту</span>{% endif %}
+{% endmacro %}
+
+{% macro balances(currencies, amounts) %}
+<dl class="money">
+  {% for c in currencies %}
+  <div><dt>{{ c.title }}</dt><dd {% if amounts.get(c.code, 0) < 0 %}class="neg"{% endif %}>{{ amounts.get(c.code, 0) | money }}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}

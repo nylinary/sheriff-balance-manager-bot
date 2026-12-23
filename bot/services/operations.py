@@ -8,10 +8,10 @@ from bot.repositories import BalanceRepo, OperationRepo, UserRepo
 
 
 class OperationService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, desk_id: int) -> None:
         self.session = session
-        self.op_repo = OperationRepo(session)
-        self.balance_repo = BalanceRepo(session)
+        self.op_repo = OperationRepo(session, desk_id)
+        self.balance_repo = BalanceRepo(session, desk_id)
         self.user_repo = UserRepo(session)
 
     async def create_operation(
@@ -25,9 +25,10 @@ class OperationService:
         currency: Currency,
         amount: int,
         comment: str | None = None,
+        is_admin_user: bool = False,
     ) -> tuple[Operation, int]:
         """Create operation and update balance. Returns (operation, new_balance)."""
-        user = await self.user_repo.get_or_create(
+        await self.user_repo.get_or_create(
             telegram_id=telegram_user_id,
             username=username,
             full_name=full_name,
@@ -39,7 +40,7 @@ class OperationService:
             telegram_user_id=telegram_user_id,
             username=username,
             full_name=full_name,
-            role_snapshot=user.role.value,
+            role_snapshot="admin" if is_admin_user else "employee",
             chat_id=chat_id,
             chat_type=chat_type,
             currency_code=currency.code,
@@ -66,12 +67,10 @@ class OperationService:
         """Create a revert operation for the given operation.
 
         Returns (original_op, revert_op, new_balance).
-        Admins can revert non-admin operations and their own operations.
-        Admins cannot revert other admins' operations.
-        Non-admins can only revert their own operations.
+        Desk admins can revert any operation of the desk, others only their own.
         Raises ValueError if operation not found or already reverted.
         """
-        original = await self.op_repo.get_by_operation_id(operation_id)
+        original = await self.op_repo.get_by_operation_id(operation_id, for_update=True)
         if original is None:
             raise ValueError("Операция не найдена.")
         if original.operation_type == OperationType.revert:

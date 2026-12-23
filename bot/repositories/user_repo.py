@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.config import settings
@@ -17,27 +18,27 @@ class UserRepo:
         username: str | None = None,
         full_name: str | None = None,
     ) -> User:
-        stmt = select(User).where(User.telegram_id == telegram_id)
-        result = await self.session.execute(stmt)
-        user = result.scalar_one_or_none()
+        """Create the user or refresh their names.
 
-        role = (
-            UserRole.admin if telegram_id in settings.admin_ids else UserRole.employee
-        )
-
-        if user is None:
-            user = User(
-                telegram_id=telegram_id,
-                username=username,
-                full_name=full_name,
-                role=role,
+        A single upsert: two first messages arriving together must not collide.
+        """
+        values = {
+            "username": username,
+            "full_name": full_name,
+            "role": (
+                UserRole.admin
+                if telegram_id in settings.admin_ids
+                else UserRole.employee
+            ),
+        }
+        stmt = (
+            insert(User)
+            .values(telegram_id=telegram_id, is_active=True, **values)
+            .on_conflict_do_update(
+                index_elements=["telegram_id"],
+                set_={**values, "updated_at": func.now()},
             )
-            self.session.add(user)
-            await self.session.flush()
-        else:
-            user.username = username
-            user.full_name = full_name
-            user.role = role
-            await self.session.flush()
-
-        return user
+            .returning(User)
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.execute(stmt)).scalar_one()

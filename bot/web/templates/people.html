@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Люди{% endblock %}
+{% block content %}
+<h1>Люди</h1>
+<section class="panel">
+  <p class="dim">Роль в каждой кассе отдельная. «Не в списке» значит, что человек уже вносил операции в эту кассу, но роль ему не назначена.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Человек</th>{% for d in desks %}<th><a href="/desks/{{ d.id }}">{{ d.name }}</a></th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for p in people %}
+    <tr>
+      <td>{{ m.person_cell(p) }}</td>
+      {% if p.is_owner %}<td colspan="{{ desks | length }}">Владелец, админ всех касс</td>
+      {% else %}{% for d in desks %}<td>{{ m.role_form(d, p, "people") }}</td>{% endfor %}{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="dim">Нового человека добавляют на странице кассы. Владельцы задаются переменными <code>ADMIN_IDS_RAW</code> и <code>ADMIN_USERNAMES_RAW</code>.</p>
+</section>
+{% endblock %}

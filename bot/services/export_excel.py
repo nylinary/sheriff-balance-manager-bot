@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 
 import zoneinfo
 from openpyxl import Workbook
@@ -34,7 +35,10 @@ COLUMNS = [
 ]
 
 
-def build_excel(operations: list[Operation]) -> tuple[io.BytesIO, str]:
+def build_excel(
+    operations: list[Operation], desk_name: str | None = None
+) -> tuple[io.BytesIO, str]:
+    """desk_name goes into the file name, to tell apart exports of several desks."""
     tz = zoneinfo.ZoneInfo(settings.timezone)
     wb = Workbook()
     ws = wb.active
@@ -77,5 +81,6 @@ def build_excel(operations: list[Operation]) -> tuple[io.BytesIO, str]:
     buf.seek(0)
 
     ts = now().strftime("%Y-%m-%d_%H-%M")
-    filename = f"operations_{ts}.xlsx"
+    prefix = re.sub(r"[^\w-]+", "_", desk_name).strip("_") if desk_name else ""
+    filename = f"{prefix}_operations_{ts}.xlsx" if prefix else f"operations_{ts}.xlsx"
     return buf, filename

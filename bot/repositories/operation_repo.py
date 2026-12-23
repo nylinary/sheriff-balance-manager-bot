@@ -6,9 +6,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.models.operation import Operation, OperationType
 
 
+async def get_operation_desk_id(session: AsyncSession, operation_id: int) -> int | None:
+    """Which desk an operation belongs to — for buttons that carry only its number."""
+    stmt = select(Operation.desk_id).where(Operation.operation_id == operation_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 class OperationRepo:
-    def __init__(self, session: AsyncSession) -> None:
+    """Operations of a single desk. desk_id is mandatory so no query can span desks."""
+
+    def __init__(self, session: AsyncSession, desk_id: int) -> None:
         self.session = session
+        self.desk_id = desk_id
 
     async def _next_operation_id(self) -> int:
         result = await self.session.execute(text("SELECT nextval('operation_id_seq')"))
@@ -36,6 +45,7 @@ class OperationRepo:
         op_id = await self._next_operation_id()
         op = Operation(
             operation_id=op_id,
+            desk_id=self.desk_id,
             telegram_user_id=telegram_user_id,
             username=username,
             full_name=full_name,
@@ -56,8 +66,15 @@ class OperationRepo:
         await self.session.flush()
         return op
 
-    async def get_by_operation_id(self, operation_id: int) -> Operation | None:
-        stmt = select(Operation).where(Operation.operation_id == operation_id)
+    async def get_by_operation_id(
+        self, operation_id: int, *, for_update: bool = False
+    ) -> Operation | None:
+        stmt = select(Operation).where(
+            Operation.desk_id == self.desk_id,
+            Operation.operation_id == operation_id,
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -80,7 +97,7 @@ class OperationRepo:
             await self.session.flush()
 
     async def count(self, username_filter: str | None = None) -> int:
-        stmt = select(func.count(Operation.id))
+        stmt = select(func.count(Operation.id)).where(Operation.desk_id == self.desk_id)
         if username_filter:
             clean = username_filter.lstrip("@").lower()
             stmt = stmt.where(func.lower(Operation.username) == clean)
@@ -93,7 +110,11 @@ class OperationRepo:
         page_size: int,
         username_filter: str | None = None,
     ) -> list[Operation]:
-        stmt = select(Operation).order_by(Operation.operation_id.desc())
+        stmt = (
+            select(Operation)
+            .where(Operation.desk_id == self.desk_id)
+            .order_by(Operation.operation_id.desc())
+        )
         if username_filter:
             clean = username_filter.lstrip("@").lower()
             stmt = stmt.where(func.lower(Operation.username) == clean)
@@ -102,6 +123,10 @@ class OperationRepo:
         return list(result.scalars().all())
 
     async def get_all(self) -> list[Operation]:
-        stmt = select(Operation).order_by(Operation.operation_id.asc())
+        stmt = (
+            select(Operation)
+            .where(Operation.desk_id == self.desk_id)
+            .order_by(Operation.operation_id.asc())
+        )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

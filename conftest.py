@@ -1,6 +1,16 @@
-"""Pytest bootstrap: provide required env vars before bot.config.settings loads."""
+"""Pytest bootstrap: settings for tests, set before bot.config.settings loads.
+
+Assigned rather than defaulted: tests drop tables, so they must never pick up a real
+database from the environment or from .env.
+"""
 
 import os
 
-# Settings() requires BOT_TOKEN at import time; the rest have defaults.
-os.environ.setdefault("BOT_TOKEN", "test-token")
+os.environ["BOT_TOKEN"] = "42:test-token"
+os.environ["POSTGRES_DSN"] = os.environ.get(
+    "TEST_POSTGRES_DSN", "postgresql+asyncpg://localhost/sheriff_bot_test"
+)
+os.environ["ADMIN_IDS_RAW"] = "1"
+os.environ["ADMIN_USERNAMES_RAW"] = "boss"
+os.environ["WEB_PASSWORD"] = "correct horse battery"
+os.environ["TIMEZONE"] = "Europe/Moscow"

@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ desk.name }}{% endblock %}
+{% block content %}
+<h1>{{ desk.name }}</h1>
+<section class="panel">{{ m.balances(currencies, balances) }}</section>
+
+<section class="panel">
+  <h2>Группы</h2>
+  {% for kind, title, info, command in [("work", "Группа сотрудников", work, "/сотрудники"), ("admin", "Админский чат", admin, "/админы")] %}
+  <div class="line">
+    <div><span class="dim">{{ title }}</span><br>{{ m.chat(info, "не подключён" if kind == "admin" else "не подключена") }}</div>
+    {% if info %}
+    <form method="post" action="/desks/{{ desk.id }}/settings" data-confirm="Отвязать «{{ info.title }}» от кассы? Бот перестанет принимать там команды. Операции сохранятся.">
+      <button name="detach" value="{{ kind }}" class="quiet">Отвязать</button>
+    </form>
+    {% else %}
+    <p class="dim">Добавьте бота в группу и напишите там <code>{{ command }}</code>, затем выберите «{{ desk.name }}».</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <h2>Кто может вносить операции</h2>
+  <form method="post" action="/desks/{{ desk.id }}/settings" class="choice">
+    <label><input type="radio" name="members_only" value="0" data-autosubmit {% if not desk.members_only %}checked{% endif %}> Все, кто состоит в группе сотрудников</label>
+    <label><input type="radio" name="members_only" value="1" data-autosubmit {% if desk.members_only %}checked{% endif %}> Только люди из списка ниже</label>
+    <noscript><button>Сохранить</button></noscript>
+  </form>
+  {% if unlisted %}
+  <form method="post" action="/desks/{{ desk.id }}/enlist" class="line">
+    <p class="dim">Уже вносили операции, но не в списке: {{ unlisted | length }}.{% if desk.members_only %} Сейчас бот им отказывает.{% endif %}</p>
+    <button>Добавить их сотрудниками</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Люди</h2>
+  <form method="post" action="/desks/{{ desk.id }}/role" class="row">
+    <input name="person" required placeholder="@username" aria-label="Username в Telegram" autocapitalize="none" autocomplete="off">
+    <select name="role" aria-label="Роль"><option value="employee">Сотрудник</option><option value="admin">Админ</option></select>
+    <button class="primary">Добавить</button>
+  </form>
+  <p class="dim">Это права в боте. В саму группу человека приглашают в Telegram.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Человек</th><th>Роль</th><th>В группе сотрудников</th><th>В админском чате</th><th class="num">Операций</th><th>Последняя</th></tr></thead>
+    <tbody>
+    {% for p, in_work, in_admin in people %}
+    {% set act = p.activity.get(desk.id) %}
+    <tr>
+      <td>{{ m.person_cell(p) }}</td>
+      <td>{% if p.is_owner %}Владелец{% else %}{{ m.role_form(desk, p) }}{% endif %}</td>
+      <td>{{ in_work or "—" }}</td>
+      <td>{{ in_admin or "—" }}</td>
+      <td class="num">{% if act and p.username %}<a href="?user={{ p.username }}#ops">{{ act.operations }}</a>{% else %}{{ act.operations if act else 0 }}{% endif %}</td>
+      <td class="nowrap">{{ (act.last_at if act else none) | local }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if work and work.members is not none %}<p class="dim">Всего в группе сотрудников: {{ work.members }}. Telegram не даёт боту список участников, поэтому здесь только те, кто писал боту или добавлен вручную.</p>{% endif %}
+</section>
+
+<section class="panel" id="ops">
+  <h2>Операции{% if user_filter %}: @{{ user_filter }}{% endif %}</h2>
+  {% if user_filter %}<p><a href="/desks/{{ desk.id }}#ops">Показать всех</a></p>{% endif %}
+  {% if operations %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th class="num">№</th><th>Дата</th><th>Кто</th><th class="num">Сумма</th><th>Валюта</th><th>Комментарий</th></tr></thead>
+    <tbody>
+    {% for op in operations %}
+    <tr {% if op.is_reverted %}class="reverted"{% endif %}>
+      <td class="num">{{ op.operation_id }}</td>
+      <td class="nowrap">{{ op.created_at | local }}</td>
+      <td>{{ op.full_name or op.username or op.telegram_user_id }}</td>
+      <td class="num nowrap {% if op.amount < 0 %}neg{% endif %}">{{ op.amount | signed }}</td>
+      <td class="nowrap">{{ op | currency }}</td>
+      <td>{{ op.comment or "" }}{% if op.revert_parent_operation_id %}<span class="dim">откат №{{ op.revert_parent_operation_id }}</span>{% endif %}{% if op.is_reverted %} <span class="dim">откатана</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <nav class="pages" aria-label="Страницы операций">
+    {% set q = "&user=" ~ (user_filter | urlencode) if user_filter else "" %}
+    {% if page > 1 %}<a href="?page={{ page - 1 }}{{ q }}#ops">Новее</a>{% endif %}
+    <span class="dim">{{ page }} из {{ pages }}, всего {{ total | money }}</span>
+    {% if page < pages %}<a href="?page={{ page + 1 }}{{ q }}#ops">Старее</a>{% endif %}
+  </nav>
+  {% else %}
+  <p class="dim">Операций нет.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Название</h2>
+  <form method="post" action="/desks/{{ desk.id }}/settings" class="row">
+    <input name="name" value="{{ desk.name }}" maxlength="64" required aria-label="Название кассы">
+    <button>Переименовать</button>
+  </form>
+  {% if not total and not user_filter %}
+  <form method="post" action="/desks/{{ desk.id }}/delete" data-confirm="Удалить кассу «{{ desk.name }}»?"><button class="quiet danger">Удалить кассу</button></form>
+  {% endif %}
+</section>
+{% endblock %}

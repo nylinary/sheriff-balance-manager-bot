@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+<h1>Кассы</h1>
+{% for c in cards %}
+<article class="panel desk">
+  <header>
+    <h2><a href="/desks/{{ c.desk.id }}">{{ c.desk.name }}</a></h2>
+    <span class="tag">{{ "Пишут только из списка" if c.desk.members_only else "Пишут все в группе" }}</span>
+  </header>
+  {{ m.balances(currencies, c.balances) }}
+  <dl class="facts">
+    <div><dt>Группа сотрудников</dt><dd>{{ m.chat(c.work, "не подключена") }}</dd></div>
+    <div><dt>Админский чат</dt><dd>{{ m.chat(c.admin, "нет, админы смотрят в личке") }}</dd></div>
+    <div><dt>Админы</dt><dd>{% for p in c.admins %}{{ p.title }}{% if not loop.last %}, {% endif %}{% else %}<span class="dim">нет</span>{% endfor %}</dd></div>
+    <div><dt>Сотрудники</dt><dd>{{ c.staff }}</dd></div>
+    <div><dt>Операции</dt><dd>{{ c.stats[0] | money }} всего, {{ c.stats[1] }} сегодня{% if c.stats[2] %} <span class="dim nowrap">последняя {{ c.stats[2] | local }}</span>{% endif %}</dd></div>
+  </dl>
+</article>
+{% else %}
+<p class="panel">Касс пока нет.</p>
+{% endfor %}
+
+<section class="panel">
+  <h2>Новая касса</h2>
+  <form method="post" action="/desks" class="row">
+    <input name="name" maxlength="64" required placeholder="Название" aria-label="Название кассы">
+    <button class="primary">Создать</button>
+  </form>
+  <p class="dim">Кассу можно создать и из Telegram: добавьте бота в рабочую группу и напишите там <code>/сотрудники</code>.</p>
+</section>
+{% endblock %}

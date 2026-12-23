@@ -1,4 +1,4 @@
-"""History browsing with inline pagination — admin only, private chat."""
+"""History browsing with inline pagination — desk admins only."""
 
 from __future__ import annotations
 
@@ -6,16 +6,18 @@ import re
 import zoneinfo
 
 from aiogram import Router
-from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from bot.config import CURRENCY_BY_CODE, settings
-from bot.handlers.common import is_admin, is_admin_chat, is_admin_context, is_private
+from bot.handlers.desks import NO_ACCESS, send_history
 from bot.keyboards import history_keyboard, operation_card_keyboard
 from bot.models import async_session
+from bot.models.desk import Desk
+from bot.repositories import get_operation_desk_id
 from bot.services import HistoryService
+from bot.services.desk_access import DeskAccess
 from bot.utils import format_amount
 
 router = Router(name="history")
@@ -25,87 +27,76 @@ class PageInputState(StatesGroup):
     waiting_page = State()
 
 
-# ── /история ──────────────────────────────────────────────────────
-
-
-@router.message(Command("история", ignore_case=True))
-async def cmd_history(message: Message, state: FSMContext) -> None:
+async def _authorized_desk(
+    callback: CallbackQuery, desk_id: int | str | None
+) -> Desk | None:
+    """The desk if the person may browse it here; otherwise answers with a refusal."""
     async with async_session() as session:
-        in_admin_chat = await is_admin_chat(message, session)
-
-    if not is_admin_context(message, in_admin_chat=in_admin_chat):
-        if is_private(message):
-            await message.reply("У вас нет доступа к этой команде.")
-        return
-
-    await state.clear()
-
-    args = (message.text or "").split(maxsplit=1)
-    username_filter = args[1].strip() if len(args) > 1 else None
-
-    async with async_session() as session:
-        svc = HistoryService(session)
-        operations, page, total_pages = await svc.get_page(1, username_filter)
-
-    if not operations:
-        if username_filter:
-            await message.answer("Операции по указанному пользователю не найдены.")
-        else:
-            await message.answer("История операций пуста.")
-        return
-
-    kb = history_keyboard(operations, page, total_pages, username_filter)
-    await message.answer("📋 История операций:", reply_markup=kb)
+        access = DeskAccess(session)
+        if desk_id is None:  # button sent before desks existed
+            desk_id = await access.legacy_desk_id()
+        desk = (
+            await access.admin_action_desk(
+                callback.from_user, callback.message.chat, int(desk_id)
+            )
+            if callback.message
+            else None
+        )
+    if desk is None:
+        await callback.answer(NO_ACCESS, show_alert=True)
+    return desk
 
 
 # ── Pagination callbacks ──────────────────────────────────────────
 
-_PAGE_RE = re.compile(r"^h:p:(\d+):(all|u:(.+))$")
+_PAGE_RE = re.compile(r"^h:p:(?:d(\d+):)?(\d+):(all|u:(.+))$")
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("h:p:"))
 async def cb_history_page(callback: CallbackQuery) -> None:
-    if not is_admin(callback.from_user):
-        await callback.answer("У вас нет доступа.", show_alert=True)
-        return
-
     m = _PAGE_RE.match(callback.data or "")
     if not m:
         await callback.answer()
         return
 
-    page = int(m.group(1))
-    username_filter = m.group(3)  # None if "all"
+    desk = await _authorized_desk(callback, m.group(1))
+    if desk is None:
+        return
+
+    page = int(m.group(2))
+    username_filter = m.group(4)  # None if "all"
 
     async with async_session() as session:
-        svc = HistoryService(session)
+        svc = HistoryService(session, desk.id)
         operations, page, total_pages = await svc.get_page(page, username_filter)
 
     if not operations:
         await callback.answer("Нет операций.", show_alert=True)
         return
 
-    kb = history_keyboard(operations, page, total_pages, username_filter)
+    kb = history_keyboard(operations, page, total_pages, desk.id, username_filter)
     await callback.message.edit_reply_markup(reply_markup=kb)  # type: ignore[union-attr]
     await callback.answer()
 
 
 # ── Goto page (FSM) ──────────────────────────────────────────────
 
-_GOTO_RE = re.compile(r"^h:goto:(all|u:(.+))$")
+_GOTO_RE = re.compile(r"^h:goto:(?:d(\d+):)?(all|u:(.+))$")
 
 
 @router.callback_query(lambda c: c.data and c.data.startswith("h:goto"))
 async def cb_goto_prompt(callback: CallbackQuery, state: FSMContext) -> None:
-    if not is_admin(callback.from_user):
-        await callback.answer("У вас нет доступа.", show_alert=True)
+    m = _GOTO_RE.match(callback.data or "")
+    if not m:
+        await callback.answer()
         return
 
-    m = _GOTO_RE.match(callback.data or "")
-    username_filter = m.group(2) if m else None
+    desk = await _authorized_desk(callback, m.group(1))
+    if desk is None:
+        return
 
     await state.set_state(PageInputState.waiting_page)
-    await state.update_data(username_filter=username_filter)
+    await state.update_data(username_filter=m.group(3), desk_id=desk.id)
     await callback.message.answer("Введите номер страницы:")  # type: ignore[union-attr]
     await callback.answer()
 
@@ -121,20 +112,21 @@ async def on_page_number(message: Message, state: FSMContext) -> None:
         await state.clear()
         return
 
-    page = int(text)
-
-    async with async_session() as session:
-        svc = HistoryService(session)
-        operations, page, total_pages = await svc.get_page(page, username_filter)
-
     await state.clear()
 
-    if not operations:
-        await message.answer("Нет операций.")
+    async with async_session() as session:
+        access = DeskAccess(session)
+        # State saved before desks existed has no desk_id
+        desk_id = data.get("desk_id") or await access.legacy_desk_id()
+        desk = (
+            await access.admin_action_desk(message.from_user, message.chat, desk_id)
+            if message.from_user
+            else None
+        )
+    if desk is None:
         return
 
-    kb = history_keyboard(operations, page, total_pages, username_filter)
-    await message.answer("📋 История операций:", reply_markup=kb)
+    await send_history(message, desk, int(text), username_filter)
 
 
 # ── Open operation card ──────────────────────────────────────────
@@ -152,9 +144,18 @@ async def cb_open_operation(callback: CallbackQuery) -> None:
     operation_id = int(m.group(1))
 
     async with async_session() as session:
-        svc = HistoryService(session)
-        op = await svc.get_operation(operation_id)
+        desk_id = await get_operation_desk_id(session, operation_id)
+    if desk_id is None:
+        await callback.answer("Операция не найдена.", show_alert=True)
+        return
 
+    desk = await _authorized_desk(callback, desk_id)
+    if desk is None:
+        return
+
+    async with async_session() as session:
+        desk_label = await DeskAccess(session).label(desk)
+        op = await HistoryService(session, desk.id).get_operation(operation_id)
     if op is None:
         await callback.answer("Операция не найдена.", show_alert=True)
         return
@@ -187,6 +188,7 @@ async def cb_open_operation(callback: CallbackQuery) -> None:
     comment_info = f"\nКомментарий: {op.comment}" if op.comment else ""
 
     text = (
+        f"{desk_label}"
         f"ID операции: {op.operation_id}\n"
         f"Дата: {date_str}\n"
         f"Пользователь: {uname}\n"
@@ -201,11 +203,7 @@ async def cb_open_operation(callback: CallbackQuery) -> None:
         f"{comment_info}"
     )
 
-    kb = operation_card_keyboard(
-        op.operation_id,
-        op.is_reverted,
-        is_admin_user=is_admin(callback.from_user),
-    )
+    kb = operation_card_keyboard(op.operation_id, op.is_reverted, desk_id=desk.id)
     await callback.message.answer(text, reply_markup=kb)  # type: ignore[union-attr]
     await callback.answer()
 

@@ -1,4 +1,4 @@
-"""Send notifications to admin users about employee operations."""
+"""Notify a desk's admins about its operations."""
 
 from __future__ import annotations
 
@@ -9,19 +9,20 @@ from datetime import datetime
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.config import CURRENCY_BY_CODE, settings
+from bot.models.desk import Desk
 from bot.models.operation import Operation
-from bot.models.user import User
-from bot.repositories.settings_repo import SettingsRepo
+from bot.services.desk_access import DeskAccess
 from bot.utils import format_amount
 
 logger = logging.getLogger(__name__)
 
 
-def _build_notification_text(operation: Operation, dt: datetime) -> str:
+def _build_notification_text(
+    operation: Operation, dt: datetime, desk_label: str = ""
+) -> str:
     tz = zoneinfo.ZoneInfo(settings.timezone)
     local_dt = dt.astimezone(tz) if dt.tzinfo else dt
     date_str = local_dt.strftime("%d.%m.%Y %H:%M")
@@ -36,7 +37,8 @@ def _build_notification_text(operation: Operation, dt: datetime) -> str:
     user_display = html.escape(user_display)
 
     text = (
-        f"🔔 <b>Уведомление</b>\n\n"
+        f"🔔 <b>Уведомление</b>\n"
+        f"{html.escape(desk_label)}\n"
         f"📅 {date_str}\n"
         f"👤 {user_display}\n"
         f"{cur_emoji} {cur_title}: <b>{format_amount(operation.amount)}</b>"
@@ -59,53 +61,32 @@ def _notification_keyboard(operation_id: int) -> InlineKeyboardMarkup:
     )
 
 
-async def _collect_admin_ids(session: AsyncSession) -> set[int]:
-    """Collect admin telegram IDs from settings + DB (by username)."""
-    ids: set[int] = set(settings.admin_ids)
-
-    if settings.admin_usernames:
-        stmt = select(User.telegram_id).where(
-            func.lower(User.username).in_(settings.admin_usernames)
-        )
-        result = await session.execute(stmt)
-        for (tid,) in result.all():
-            ids.add(tid)
-
-    return ids
-
-
 async def notify_admins_about_operation(
     bot: Bot,
     operation: Operation,
+    desk: Desk,
     session: AsyncSession,
     exclude_user_id: int | None = None,
     exclude_chat_id: int | None = None,
 ) -> None:
-    """Send operation notification to all admins + admin chat.
+    """Send the notification to the desk's admins and to its admin chat only.
 
     exclude_user_id — skip this admin (e.g. if the admin made the operation themselves).
     exclude_chat_id — skip this chat (e.g. if the operation was made in the admin chat).
     """
-    text = _build_notification_text(operation, operation.created_at)
+    access = DeskAccess(session)
+    text = _build_notification_text(
+        operation, operation.created_at, await access.label(desk)
+    )
     kb = _notification_keyboard(operation.operation_id)
 
-    admin_ids = await _collect_admin_ids(session)
+    recipients = await access.notification_recipients(desk.id)
+    recipients.discard(exclude_user_id)  # type: ignore[arg-type]
+    if desk.admin_chat_id and desk.admin_chat_id != exclude_chat_id:
+        recipients.add(desk.admin_chat_id)
 
-    for admin_id in admin_ids:
-        if admin_id == exclude_user_id:
-            continue
+    for chat_id in recipients:
         try:
-            await bot.send_message(admin_id, text, parse_mode="HTML", reply_markup=kb)
-        except Exception:
-            logger.debug("Could not send notification to admin %s", admin_id)
-
-    # Also send to admin chat if registered (and not excluded)
-    repo = SettingsRepo(session)
-    admin_chat_id = await repo.get_admin_chat_id()
-    if admin_chat_id and admin_chat_id != exclude_chat_id:
-        try:
-            await bot.send_message(
-                admin_chat_id, text, parse_mode="HTML", reply_markup=kb
-            )
-        except Exception:
-            logger.debug("Could not send notification to admin chat %s", admin_chat_id)
+            await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=kb)
+        except Exception as e:
+            logger.debug("Could not send notification to %s: %s", chat_id, e)

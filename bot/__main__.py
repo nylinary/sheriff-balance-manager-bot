@@ -11,6 +11,8 @@ from bot.config import settings
 from bot.handlers import setup_routers
 from bot.middlewares import log_unhandled_updates
 from bot.models.base import engine, Base
+from bot.models.schema import ensure_desks_schema
+from bot.web import start_web
 
 import bot.models  # noqa: F401 — register all models
 
@@ -38,6 +40,7 @@ async def on_startup() -> None:
                     f"ALTER TABLE operations ADD COLUMN IF NOT EXISTS {col} {col_type}"
                 )
             )
+        await conn.run_sync(ensure_desks_schema)
     logger.info("Database tables ensured.")
 
 
@@ -51,14 +54,20 @@ async def main() -> None:
     bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=None))
     dp = Dispatcher(storage=storage)
 
-    dp.startup.register(on_startup)
     dp.update.outer_middleware(log_unhandled_updates)
 
     root_router = setup_routers()
     dp.include_router(root_router)
 
+    await on_startup()
+    web = await start_web(bot)
+
     logger.info("Starting bot polling…")
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        if web is not None:
+            await web.cleanup()
 
 
 if __name__ == "__main__":
